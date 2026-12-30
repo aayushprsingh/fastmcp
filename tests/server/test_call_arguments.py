@@ -245,3 +245,35 @@ async def test_dependency_owned_argument_reaches_prompts(mcp: FastMCP):
     assert [argument.name for argument in prompt.arguments or []] == ["topic"]
     result = await mcp.render_prompt("explain", {"topic": "mcp"})
     assert "Explain MCP" in str(result.messages[0].content)
+
+
+async def test_call_argument_with_no_default(mcp: FastMCP):
+    """CallArgument() without a default value should use the tool argument."""
+
+    def get_item(req_id: str) -> str:
+        return f"item-{req_id}"
+
+    @mcp.tool()
+    async def process(req_id: str, item: str = CallArgument()) -> str:
+        return f"processed-{item}"
+
+    result = await mcp.call_tool("process", {"req_id": "123", "item": "widget"})
+    assert result.structured_content is not None
+    assert result.structured_content["result"] == "processed-widget"
+
+
+async def test_call_argument_resolution_with_cycle(mcp: FastMCP):
+    """CallArgument should detect circular dependencies and raise CycleError."""
+
+    def func_a(dep_b: str = CallArgument()) -> str:
+        return func_b(dep_b)  # type: ignore
+
+    def func_b(dep_a: str = CallArgument()) -> str:
+        return func_a(dep_a)  # type: ignore
+
+    @mcp.tool()
+    async def call_cycle(a: str = Depends(func_a), b: str = Depends(func_b)) -> str:
+        return f"a={a}, b={b}"
+
+    with pytest.raises(CycleError):
+        await mcp.call_tool("call_cycle")
